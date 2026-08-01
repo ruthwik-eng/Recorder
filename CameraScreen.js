@@ -61,6 +61,17 @@ export default function CameraScreen() {
     return () => animation && animation.stop();
   }, [isRecording]);
 
+  // Set audio mode for background execution on initial render
+  useEffect(() => {
+    if (AudioModule && AudioModule.setAudioModeAsync) {
+      AudioModule.setAudioModeAsync({
+        playsInSilentModeIOS: true,
+        staysActiveInBackground: true,
+        shouldDuckAndroid: false,
+      }).catch((err) => console.log('AudioModule mode init error:', err));
+    }
+  }, []);
+
   // Request explicit microphone permissions and enable monitor mode
   const handleEnableMonitorMode = async () => {
     try {
