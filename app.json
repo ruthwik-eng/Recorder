@@ -3,6 +3,10 @@
     "name": "OmniPulse Audio Relay",
     "slug": "omnipulse-audio-relay",
     "version": "1.0.0",
+    "icon": "./assets/icon.png",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
@@ -34,6 +38,11 @@
           "microphonePermission": "This application requires access to the microphone to capture and record opt-in audio streams for the transceiver relay feature."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a8d3e102-ceaa-45b1-8185-b2243622d572"
+      }
+    }
   }
 }

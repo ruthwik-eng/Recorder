@@ -15,6 +15,7 @@ export default function MonitorScreen() {
   const [currentAudioUrl, setCurrentAudioUrl] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [statusMessage, setStatusMessage] = useState('Connecting to Supabase...');
+  const [playbackState, setPlaybackState] = useState('STOPPED'); // 'PLAYING' | 'PAUSED' | 'STOPPED'
 
   // Initialize expo-audio useAudioPlayer hook
   const player = useAudioPlayer(currentAudioUrl);
@@ -59,7 +60,7 @@ export default function MonitorScreen() {
   // Play audio automatically whenever currentAudioUrl updates
   useEffect(() => {
     if (currentAudioUrl) {
-      playAudioStream(currentAudioUrl);
+      handlePlayAudio();
     }
   }, [currentAudioUrl]);
 
@@ -89,13 +90,13 @@ export default function MonitorScreen() {
     }
   };
 
-  // Toggle remote recording state in Supabase DB using update with fallback
+  // Toggle remote recording state in Supabase DB
   const toggleRecordingState = async () => {
     const nextState = !isRecording;
     setIsSyncing(true);
     try {
       console.log(`Setting remote is_recording to: ${nextState}`);
-      const { error: updateError, count } = await supabase
+      const { error: updateError } = await supabase
         .from('remote_controls')
         .update({ is_recording: nextState })
         .eq('id', 1);
@@ -120,16 +121,45 @@ export default function MonitorScreen() {
     }
   };
 
-  // Play incoming audio file
-  const playAudioStream = async (url) => {
+  // Play Audio Stream
+  const handlePlayAudio = async () => {
     try {
-      console.log('Playing audio stream:', url);
+      if (!currentAudioUrl) return;
+      console.log('Playing audio stream:', currentAudioUrl);
       setStatusMessage('Streaming audio from Transmitter Node...');
-      player.replace({ uri: url });
+      player.replace({ uri: currentAudioUrl });
       player.play();
+      setPlaybackState('PLAYING');
     } catch (err) {
       console.error('Error playing audio stream:', err);
       setStatusMessage('Audio playback failed');
+    }
+  };
+
+  // Pause Audio Stream
+  const handlePauseAudio = () => {
+    try {
+      console.log('Pausing audio playback...');
+      player.pause();
+      setPlaybackState('PAUSED');
+      setStatusMessage('Audio playback paused');
+    } catch (err) {
+      console.error('Error pausing audio:', err);
+    }
+  };
+
+  // Stop Audio Stream
+  const handleStopAudio = () => {
+    try {
+      console.log('Stopping audio playback...');
+      player.pause();
+      if (player.seekTo) {
+        player.seekTo(0);
+      }
+      setPlaybackState('STOPPED');
+      setStatusMessage('Audio playback stopped');
+    } catch (err) {
+      console.error('Error stopping audio:', err);
     }
   };
 
@@ -189,19 +219,52 @@ export default function MonitorScreen() {
         </View>
       </View>
 
-      {/* Audio Stream Playback Card */}
+      {/* Enhanced Audio Player Control Card */}
       {currentAudioUrl && (
         <View style={styles.playerCard}>
-          <Text style={styles.playerTitle}>AUDIO RECEIVER STREAM</Text>
+          <Text style={styles.playerTitle}>AUDIO RECEIVER CONTROLS</Text>
           <Text style={styles.playerUrl} numberOfLines={1}>
             {currentAudioUrl}
           </Text>
-          <TouchableOpacity
-            style={styles.replayButton}
-            onPress={() => playAudioStream(currentAudioUrl)}
-          >
-            <Text style={styles.replayButtonText}>▶ REPLAY LAST AUDIO</Text>
-          </TouchableOpacity>
+          
+          <View style={styles.playbackStatusRow}>
+            <Text style={styles.playbackStatusText}>
+              Status: <Text style={styles.playbackStatusHighlight}>{playbackState}</Text>
+            </Text>
+          </View>
+
+          {/* Playback Action Control Buttons */}
+          <View style={styles.playbackControlsGroup}>
+            {playbackState === 'PLAYING' ? (
+              <TouchableOpacity
+                style={[styles.audioControlButton, styles.pauseButton]}
+                onPress={handlePauseAudio}
+              >
+                <Text style={styles.audioControlText}>⏸ PAUSE</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.audioControlButton, styles.playButton]}
+                onPress={handlePlayAudio}
+              >
+                <Text style={styles.audioControlText}>▶ PLAY</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[styles.audioControlButton, styles.stopAudioButton]}
+              onPress={handleStopAudio}
+            >
+              <Text style={styles.audioControlText}>⏹ STOP</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.audioControlButton, styles.replayButton]}
+              onPress={handlePlayAudio}
+            >
+              <Text style={styles.audioControlText}>🔄 REPLAY</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
     </View>
@@ -227,13 +290,13 @@ const styles = StyleSheet.create({
     color: '#cbd5e1',
     fontSize: 15,
     textAlign: 'center',
-    marginBottom: 36,
+    marginBottom: 28,
     paddingHorizontal: 16,
   },
   controlButton: {
-    width: 240,
-    height: 240,
-    borderRadius: 120,
+    width: 220,
+    height: 220,
+    borderRadius: 110,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -241,7 +304,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 20,
     elevation: 12,
-    marginBottom: 36,
+    marginBottom: 24,
   },
   startButton: {
     backgroundColor: '#16a34a',
@@ -252,18 +315,18 @@ const styles = StyleSheet.create({
     shadowColor: '#ef4444',
   },
   buttonIconRing: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   buttonInnerDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
   dotIdle: {
     backgroundColor: '#ffffff',
@@ -273,41 +336,41 @@ const styles = StyleSheet.create({
   },
   controlButtonText: {
     color: '#ffffff',
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '900',
     letterSpacing: 1,
     textAlign: 'center',
   },
   controlButtonSubtext: {
     color: 'rgba(255, 255, 255, 0.8)',
-    fontSize: 11,
-    marginTop: 6,
+    fontSize: 10,
+    marginTop: 4,
     textAlign: 'center',
   },
   statusCard: {
     backgroundColor: '#1e293b',
     borderColor: '#334155',
     borderWidth: 1,
-    padding: 16,
+    padding: 14,
     borderRadius: 16,
     width: '100%',
     alignItems: 'center',
   },
   statusCardLabel: {
     color: '#64748b',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1,
   },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 6,
   },
   indicatorDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
     marginRight: 8,
   },
   dotActive: {
@@ -318,11 +381,11 @@ const styles = StyleSheet.create({
   },
   statusCardValue: {
     color: '#f8fafc',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   playerCard: {
-    marginTop: 20,
+    marginTop: 16,
     backgroundColor: '#1e293b',
     borderColor: '#38bdf8',
     borderWidth: 1,
@@ -334,24 +397,52 @@ const styles = StyleSheet.create({
   playerTitle: {
     color: '#38bdf8',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     letterSpacing: 1,
   },
   playerUrl: {
     color: '#94a3b8',
-    fontSize: 11,
+    fontSize: 10,
     marginTop: 4,
+    marginBottom: 8,
+  },
+  playbackStatusRow: {
     marginBottom: 12,
+  },
+  playbackStatusText: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  playbackStatusHighlight: {
+    color: '#38bdf8',
+    fontWeight: '800',
+  },
+  playbackControlsGroup: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  audioControlButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  playButton: {
+    backgroundColor: '#16a34a',
+  },
+  pauseButton: {
+    backgroundColor: '#eab308',
+  },
+  stopAudioButton: {
+    backgroundColor: '#dc2626',
   },
   replayButton: {
     backgroundColor: '#0284c7',
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 10,
   },
-  replayButtonText: {
+  audioControlText: {
     color: '#ffffff',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '800',
   },
 });
