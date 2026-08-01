@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "OmniPulse Audio Relay",
+    "slug": "omnipulse-audio-relay",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.omnipulse.transceiver",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "This application requires access to the microphone to stream live environment audio from Device B (Transmitter Node) to Device A (Command Terminal).",
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.omnipulse.transceiver",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "This application requires access to the microphone to capture and record opt-in audio streams for the transceiver relay feature."
+        }
+      ]
+    ]
+  }
+}
