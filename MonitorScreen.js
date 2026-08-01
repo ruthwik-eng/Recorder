@@ -7,7 +7,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useAudioPlayer } from 'expo-audio';
+import { AudioModule, useAudioPlayer } from 'expo-audio';
 import { supabase } from './supabase';
 
 export default function MonitorScreen() {
@@ -22,6 +22,15 @@ export default function MonitorScreen() {
 
   // Fetch initial database state and set up Realtime subscription
   useEffect(() => {
+    // Configure audio for background playback
+    if (AudioModule && AudioModule.setAudioModeAsync) {
+      AudioModule.setAudioModeAsync({
+        playsInSilentModeIOS: true,
+        staysActiveInBackground: true,
+        shouldDuckAndroid: false,
+      }).catch(console.error);
+    }
+
     fetchInitialState();
 
     console.log('Subscribing to remote_controls Monitor channel...');

@@ -28,14 +28,16 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MICROPHONE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK"
       ]
     },
     "plugins": [
       [
         "expo-audio",
         {
-          "microphonePermission": "This application requires access to the microphone to capture and record opt-in audio streams for the transceiver relay feature."
+          "microphonePermission": "This application requires access to the microphone to capture and record opt-in audio streams for the transceiver relay feature.",
+          "enableBackgroundAudio": true
         }
       ]
     ],

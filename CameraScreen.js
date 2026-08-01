@@ -65,6 +65,16 @@ export default function CameraScreen() {
   const handleEnableMonitorMode = async () => {
     try {
       setStatusMessage('Requesting Microphone Permissions...');
+      
+      // Configure audio session for background recording & playback
+      if (AudioModule.setAudioModeAsync) {
+        await AudioModule.setAudioModeAsync({
+          playsInSilentModeIOS: true,
+          staysActiveInBackground: true,
+          shouldDuckAndroid: false,
+        });
+      }
+
       const response = await AudioModule.requestRecordingPermissionsAsync();
       
       if (!response.granted) {
