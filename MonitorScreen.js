@@ -20,6 +20,9 @@ export default function MonitorScreen() {
   const [statusMessage, setStatusMessage] = useState('Connecting…');
   const [playbackState, setPlaybackState] = useState('STOPPED');
 
+  // Track whether a NEW url arrived via realtime (not initial load)
+  const isRealtimeUpdate = React.useRef(false);
+
   const player = useAudioPlayer(currentAudioUrl);
 
   // ── Mount: audio mode + subscription ────────────────────────
@@ -41,6 +44,8 @@ export default function MonitorScreen() {
           const r = payload.new;
           setIsRecording(r.is_recording);
           if (r.audio_url && r.audio_url !== currentAudioUrl) {
+            // Mark this as a realtime-triggered update so we auto-play
+            isRealtimeUpdate.current = true;
             setCurrentAudioUrl(r.audio_url);
           }
         }
@@ -52,9 +57,12 @@ export default function MonitorScreen() {
     return () => supabase.removeChannel(channel);
   }, []);
 
-  // Auto-play on new URL
+  // Only auto-play when a NEW url arrives via realtime, not on initial load
   useEffect(() => {
-    if (currentAudioUrl) handlePlayAudio();
+    if (currentAudioUrl && isRealtimeUpdate.current) {
+      isRealtimeUpdate.current = false;
+      handlePlayAudio();
+    }
   }, [currentAudioUrl]);
 
   // ── Fetch initial state ──────────────────────────────────────
@@ -69,7 +77,9 @@ export default function MonitorScreen() {
       if (error) { setStatusMessage('Connecting to Supabase…'); return; }
       if (data) {
         setIsRecording(data.is_recording);
+        // Load the URL but do NOT auto-play (isRealtimeUpdate stays false)
         if (data.audio_url) setCurrentAudioUrl(data.audio_url);
+        setStatusMessage('Connected · Echo Relay active');
       }
     } catch (err) {
       console.error(err);
