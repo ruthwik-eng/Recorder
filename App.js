@@ -7,70 +7,139 @@ import {
   StatusBar,
 } from 'react-native';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
+import { ThemeProvider, useTheme } from './ThemeContext';
 import CameraScreen from './CameraScreen';
 import MonitorScreen from './MonitorScreen';
 
-export default function App() {
-  // Navigation Role Selection: 'MONITOR' (Device A) | 'CAMERA' (Device B)
+// ─────────────────────────────────────────────────────────────────────────────
+// Inner app — has access to theme context
+// ─────────────────────────────────────────────────────────────────────────────
+function AppInner() {
+  const { theme, isDark, toggleTheme } = useTheme();
+  const t = theme;
   const [activeRole, setActiveRole] = useState('MONITOR');
 
   return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.safeArea}>
-        <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: t.bg }]}>
+      <StatusBar barStyle={t.statusBar} backgroundColor={t.bg} />
 
-        {/* Navigation App Bar */}
-        <View style={styles.headerContainer}>
-          <Text style={styles.appTitle}>📡 OMNIPULSE TRANSCEIVER</Text>
-          <Text style={styles.appSubtitle}>
-            Real-time Telemetry & Audio Stream Relay
+      {/* ── Header ──────────────────────────────────────────────── */}
+      <View style={styles.header}>
+        {/* Waveform glyph */}
+        <View style={styles.waveGlyph}>
+          {[12, 20, 14, 22, 10].map((h, i) => (
+            <View
+              key={i}
+              style={[styles.waveBar, { height: h, backgroundColor: t.accentGlow }]}
+            />
+          ))}
+        </View>
+
+        {/* Title */}
+        <View style={styles.titleBlock}>
+          <Text style={[styles.appTitle, { color: t.text }]}>Echo Relay</Text>
+          <Text style={[styles.appSubtitle, { color: t.textDim }]}>
+            Silent · Secure · Always Listening
           </Text>
         </View>
 
-        {/* Role Selection Tabs */}
-        <View style={styles.tabContainer}>
+        {/* Theme toggle */}
+        <TouchableOpacity
+          onPress={toggleTheme}
+          style={[
+            styles.themeToggle,
+            {
+              backgroundColor: t.glass,
+              borderColor: t.glassBorder,
+            },
+          ]}
+          activeOpacity={0.75}
+        >
+          <Text style={styles.themeIcon}>{isDark ? '☀️' : '🌙'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* ── Screen Body ─────────────────────────────────────────── */}
+      <View style={styles.screenContainer}>
+        {activeRole === 'MONITOR' ? <MonitorScreen /> : <CameraScreen />}
+      </View>
+
+      {/* ── Glass Segmented Control ──────────────────────────────── */}
+      <View style={styles.segmentWrapper}>
+        <View
+          style={[
+            styles.segmentContainer,
+            { backgroundColor: t.glass, borderColor: t.glassBorder },
+          ]}
+        >
           <TouchableOpacity
             style={[
-              styles.tabButton,
-              activeRole === 'MONITOR' && styles.tabButtonActive,
+              styles.segmentBtn,
+              activeRole === 'MONITOR' && { backgroundColor: t.segmentActive },
             ]}
             onPress={() => setActiveRole('MONITOR')}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
           >
             <Text
               style={[
-                styles.tabText,
-                activeRole === 'MONITOR' && styles.tabTextActive,
+                styles.segmentText,
+                { color: activeRole === 'MONITOR' ? t.segmentTextActive : t.segmentText },
               ]}
             >
-              COMMAND TERMINAL (A)
+              Terminal A
+            </Text>
+            <Text
+              style={[
+                styles.segmentSub,
+                { color: activeRole === 'MONITOR' ? t.segmentSubActive : t.segmentSub },
+              ]}
+            >
+              Command
             </Text>
           </TouchableOpacity>
+
+          <View style={[styles.segmentDivider, { backgroundColor: t.divider }]} />
 
           <TouchableOpacity
             style={[
-              styles.tabButton,
-              activeRole === 'CAMERA' && styles.tabButtonActive,
+              styles.segmentBtn,
+              activeRole === 'CAMERA' && { backgroundColor: t.segmentActive },
             ]}
             onPress={() => setActiveRole('CAMERA')}
-            activeOpacity={0.7}
+            activeOpacity={0.75}
           >
             <Text
               style={[
-                styles.tabText,
-                activeRole === 'CAMERA' && styles.tabTextActive,
+                styles.segmentText,
+                { color: activeRole === 'CAMERA' ? t.segmentTextActive : t.segmentText },
               ]}
             >
-              TRANSMITTER NODE (B)
+              Node B
+            </Text>
+            <Text
+              style={[
+                styles.segmentSub,
+                { color: activeRole === 'CAMERA' ? t.segmentSubActive : t.segmentSub },
+              ]}
+            >
+              Transmitter
             </Text>
           </TouchableOpacity>
         </View>
+      </View>
+    </SafeAreaView>
+  );
+}
 
-        {/* Screen Body View */}
-        <View style={styles.screenContainer}>
-          {activeRole === 'MONITOR' ? <MonitorScreen /> : <CameraScreen />}
-        </View>
-      </SafeAreaView>
+// ─────────────────────────────────────────────────────────────────────────────
+// Root — wraps with ThemeProvider
+// ─────────────────────────────────────────────────────────────────────────────
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AppInner />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
@@ -78,52 +147,86 @@ export default function App() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#0f172a',
   },
-  headerContainer: {
-    paddingTop: 16,
-    paddingBottom: 12,
+
+  // Header
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#1e293b',
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 16,
+    gap: 12,
+  },
+  waveGlyph: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  waveBar: {
+    width: 3.5,
+    borderRadius: 2,
+  },
+  titleBlock: {
+    flex: 1,
   },
   appTitle: {
-    color: '#38bdf8',
-    fontSize: 20,
-    fontWeight: '900',
-    letterSpacing: 1.5,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   appSubtitle: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#1e293b',
-    margin: 16,
-    borderRadius: 12,
-    padding: 4,
-  },
-  tabButton: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  tabButtonActive: {
-    backgroundColor: '#2563eb',
-  },
-  tabText: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11,
     letterSpacing: 0.5,
+    marginTop: 1,
   },
-  tabTextActive: {
-    color: '#ffffff',
+  themeToggle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 0.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  themeIcon: {
+    fontSize: 16,
+  },
+
+  // Content
   screenContainer: {
     flex: 1,
+  },
+
+  // Segmented control
+  segmentWrapper: {
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    paddingTop: 8,
+  },
+  segmentContainer: {
+    flexDirection: 'row',
+    borderRadius: 20,
+    borderWidth: 0.5,
+    overflow: 'hidden',
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderRadius: 20,
+  },
+  segmentText: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.3,
+  },
+  segmentSub: {
+    fontSize: 10,
+    marginTop: 2,
+    letterSpacing: 0.5,
+  },
+  segmentDivider: {
+    width: 0.5,
+    marginVertical: 10,
   },
 });

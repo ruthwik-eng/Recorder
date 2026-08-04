@@ -9,71 +9,55 @@ import {
 } from 'react-native';
 import { AudioModule, useAudioPlayer } from 'expo-audio';
 import { supabase } from './supabase';
+import { useTheme } from './ThemeContext';
 
 export default function MonitorScreen() {
+  const { theme: t } = useTheme();
+
   const [isRecording, setIsRecording] = useState(false);
   const [currentAudioUrl, setCurrentAudioUrl] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('Connecting to Supabase...');
-  const [playbackState, setPlaybackState] = useState('STOPPED'); // 'PLAYING' | 'PAUSED' | 'STOPPED'
+  const [statusMessage, setStatusMessage] = useState('Connecting…');
+  const [playbackState, setPlaybackState] = useState('STOPPED');
 
-  // Initialize expo-audio useAudioPlayer hook
   const player = useAudioPlayer(currentAudioUrl);
 
-  // Fetch initial database state and set up Realtime subscription
+  // ── Mount: audio mode + subscription ────────────────────────
   useEffect(() => {
-    // Configure audio for background playback
-    if (AudioModule && AudioModule.setAudioModeAsync) {
-      AudioModule.setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: true,
-        shouldDuckAndroid: false,
-      }).catch(console.error);
-    }
+    AudioModule?.setAudioModeAsync?.({
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: true,
+      shouldDuckAndroid: false,
+    }).catch(console.error);
 
     fetchInitialState();
 
-    console.log('Subscribing to remote_controls Monitor channel...');
     const channel = supabase
       .channel('monitor_device_channel')
       .on(
         'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'remote_controls',
-          filter: 'id=eq.1',
-        },
+        { event: 'UPDATE', schema: 'public', table: 'remote_controls', filter: 'id=eq.1' },
         (payload) => {
-          console.log('Monitor Realtime Payload received:', payload);
-          const newRecord = payload.new;
-          setIsRecording(newRecord.is_recording);
-
-          if (newRecord.audio_url && newRecord.audio_url !== currentAudioUrl) {
-            console.log('New audio URL detected:', newRecord.audio_url);
-            setCurrentAudioUrl(newRecord.audio_url);
+          const r = payload.new;
+          setIsRecording(r.is_recording);
+          if (r.audio_url && r.audio_url !== currentAudioUrl) {
+            setCurrentAudioUrl(r.audio_url);
           }
         }
       )
       .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          setStatusMessage('Connected to Remote OmniPulse Transceiver');
-        }
+        if (status === 'SUBSCRIBED') setStatusMessage('Connected · Echo Relay active');
       });
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => supabase.removeChannel(channel);
   }, []);
 
-  // Play audio automatically whenever currentAudioUrl updates
+  // Auto-play on new URL
   useEffect(() => {
-    if (currentAudioUrl) {
-      handlePlayAudio();
-    }
+    if (currentAudioUrl) handlePlayAudio();
   }, [currentAudioUrl]);
 
-  // Fetch initial row data or insert if missing
+  // ── Fetch initial state ──────────────────────────────────────
   const fetchInitialState = async () => {
     try {
       const { data, error } = await supabase
@@ -82,196 +66,190 @@ export default function MonitorScreen() {
         .eq('id', 1)
         .maybeSingle();
 
-      if (error) {
-        console.error('Error fetching initial remote_controls state:', error);
-        setStatusMessage('Connecting to Supabase database...');
-        return;
-      }
-
+      if (error) { setStatusMessage('Connecting to Supabase…'); return; }
       if (data) {
         setIsRecording(data.is_recording);
-        if (data.audio_url) {
-          setCurrentAudioUrl(data.audio_url);
-        }
+        if (data.audio_url) setCurrentAudioUrl(data.audio_url);
       }
     } catch (err) {
-      console.error('Failed to fetch initial state:', err);
+      console.error(err);
     }
   };
 
-  // Toggle remote recording state in Supabase DB
+  // ── Toggle remote recording ──────────────────────────────────
   const toggleRecordingState = async () => {
-    const nextState = !isRecording;
+    const next = !isRecording;
     setIsSyncing(true);
     try {
-      console.log(`Setting remote is_recording to: ${nextState}`);
-      const { error: updateError } = await supabase
+      const { error } = await supabase
         .from('remote_controls')
-        .update({ is_recording: nextState })
+        .update({ is_recording: next })
         .eq('id', 1);
 
-      if (updateError) {
-        console.error('Database update failed:', updateError);
-        if (updateError.code === '42501') {
+      if (error) {
+        if (error.code === '42501') {
           Alert.alert(
-            'Supabase RLS Error (42501)',
-            'Row Level Security is blocking updates. Run `ALTER TABLE public.remote_controls DISABLE ROW LEVEL SECURITY;` in your Supabase SQL Editor.'
+            'RLS Blocked (42501)',
+            'Run: ALTER TABLE public.remote_controls DISABLE ROW LEVEL SECURITY; in Supabase SQL Editor.'
           );
         } else {
-          Alert.alert('Control Error', updateError.message);
+          Alert.alert('Control Error', error.message);
         }
       } else {
-        setIsRecording(nextState);
+        setIsRecording(next);
       }
     } catch (err) {
-      console.error('Failed to update recording state:', err);
+      console.error(err);
     } finally {
       setIsSyncing(false);
     }
   };
 
-  // Play Audio Stream
+  // ── Playback ─────────────────────────────────────────────────
   const handlePlayAudio = async () => {
     try {
       if (!currentAudioUrl) return;
-      console.log('Playing audio stream:', currentAudioUrl);
-      setStatusMessage('Streaming audio from Transmitter Node...');
+      setStatusMessage('Streaming audio…');
       player.replace({ uri: currentAudioUrl });
       player.play();
       setPlaybackState('PLAYING');
-    } catch (err) {
-      console.error('Error playing audio stream:', err);
-      setStatusMessage('Audio playback failed');
-    }
+    } catch { setStatusMessage('Playback failed'); }
   };
 
-  // Pause Audio Stream
   const handlePauseAudio = () => {
-    try {
-      console.log('Pausing audio playback...');
-      player.pause();
-      setPlaybackState('PAUSED');
-      setStatusMessage('Audio playback paused');
-    } catch (err) {
-      console.error('Error pausing audio:', err);
-    }
+    try { player.pause(); setPlaybackState('PAUSED'); setStatusMessage('Paused'); } catch {}
   };
 
-  // Stop Audio Stream
   const handleStopAudio = () => {
     try {
-      console.log('Stopping audio playback...');
       player.pause();
-      if (player.seekTo) {
-        player.seekTo(0);
-      }
+      if (player.seekTo) player.seekTo(0);
       setPlaybackState('STOPPED');
-      setStatusMessage('Audio playback stopped');
-    } catch (err) {
-      console.error('Error stopping audio:', err);
-    }
+      setStatusMessage('Stopped');
+    } catch {}
   };
 
+  // ── Render ───────────────────────────────────────────────────
   return (
-    <View style={styles.container}>
-      {/* Header Info */}
-      <Text style={styles.deviceTitle}>COMMAND TERMINAL (DEVICE A)</Text>
-      <Text style={styles.statusBanner}>{statusMessage}</Text>
+    <View style={[styles.container, { backgroundColor: t.bg }]}>
+      <Text style={[styles.roleLabel, { color: t.textDim }]}>COMMAND TERMINAL A</Text>
 
-      {/* Main Remote Trigger Control Button */}
+      {/* ── Listen button ──────────────────────────────────────── */}
       <TouchableOpacity
         style={[
-          styles.controlButton,
-          isRecording ? styles.stopButton : styles.startButton,
+          styles.listenButton,
+          {
+            backgroundColor: isRecording ? t.dangerGlass : t.glass,
+            borderColor:     isRecording ? t.dangerBorder : t.glassBorder,
+            shadowColor:     isRecording ? t.danger : t.accent,
+          },
         ]}
         onPress={toggleRecordingState}
         disabled={isSyncing}
-        activeOpacity={0.8}
+        activeOpacity={0.85}
       >
         {isSyncing ? (
-          <ActivityIndicator color="#ffffff" size="large" />
+          <ActivityIndicator size="small" color={t.text} />
         ) : (
           <>
-            <View style={styles.buttonIconRing}>
-              <View
-                style={[
-                  styles.buttonInnerDot,
-                  isRecording ? styles.dotRecording : styles.dotIdle,
-                ]}
-              />
+            <View
+              style={[
+                styles.buttonGlow,
+                {
+                  backgroundColor: isRecording
+                    ? t.dangerGlow
+                    : 'rgba(59,130,246,0.06)',
+                },
+              ]}
+            />
+            {/* Waveform bars */}
+            <View style={styles.waveWrapper}>
+              {[8, 20, 14, 24, 12, 20, 8].map((h, i) => (
+                <View
+                  key={i}
+                  style={[
+                    styles.waveBar,
+                    {
+                      height: h,
+                      backgroundColor: isRecording ? t.danger : t.accentGlow,
+                    },
+                  ]}
+                />
+              ))}
             </View>
-            <Text style={styles.controlButtonText}>
-              {isRecording ? 'STOP LISTENING' : 'LISTEN NOW'}
-            </Text>
-            <Text style={styles.controlButtonSubtext}>
-              {isRecording
-                ? 'Transmitter node is capturing audio...'
-                : 'Tap to trigger remote mic on Transmitter node'}
+            <Text style={[styles.listenLabel, { color: t.text }]}>
+              {isRecording ? 'Stop Listening' : 'Listen Now'}
             </Text>
           </>
         )}
       </TouchableOpacity>
 
-      {/* Remote Status Indicator Card */}
-      <View style={styles.statusCard}>
-        <Text style={styles.statusCardLabel}>REMOTE TRANSMITTER STATUS</Text>
-        <View style={styles.statusRow}>
-          <View
-            style={[
-              styles.indicatorDot,
-              isRecording ? styles.dotActive : styles.dotInactive,
-            ]}
-          />
-          <Text style={styles.statusCardValue}>
-            {isRecording ? 'TRANSMITTER RECORDING ACTIVE' : 'TRANSMITTER IDLE'}
-          </Text>
-        </View>
+      {/* ── Status row ─────────────────────────────────────────── */}
+      <View style={styles.statusRow}>
+        <View
+          style={[
+            styles.statusDot,
+            {
+              backgroundColor: isRecording ? t.danger : t.textMuted,
+              shadowColor:     isRecording ? t.danger : 'transparent',
+            },
+          ]}
+        />
+        <Text style={[styles.statusText, { color: t.textDim }]}>
+          {isRecording ? 'Transmitter recording' : statusMessage}
+        </Text>
       </View>
 
-      {/* Enhanced Audio Player Control Card */}
+      {/* ── Audio player card ───────────────────────────────────── */}
       {currentAudioUrl && (
-        <View style={styles.playerCard}>
-          <Text style={styles.playerTitle}>AUDIO RECEIVER CONTROLS</Text>
-          <Text style={styles.playerUrl} numberOfLines={1}>
-            {currentAudioUrl}
-          </Text>
-          
-          <View style={styles.playbackStatusRow}>
-            <Text style={styles.playbackStatusText}>
-              Status: <Text style={styles.playbackStatusHighlight}>{playbackState}</Text>
-            </Text>
+        <View
+          style={[
+            styles.playerCard,
+            { backgroundColor: t.glass, borderColor: t.glassBorder },
+          ]}
+        >
+          {/* Header row */}
+          <View style={styles.playerHeader}>
+            <View style={[styles.playerDot, { backgroundColor: t.accentGlow }]} />
+            <Text style={[styles.playerTitle, { color: t.text }]}>Audio Received</Text>
+            <Text style={[styles.playerState, { color: t.textDim }]}>{playbackState}</Text>
           </View>
 
-          {/* Playback Action Control Buttons */}
-          <View style={styles.playbackControlsGroup}>
+          {/* URL */}
+          <Text style={[styles.playerUrl, { color: t.textMuted }]} numberOfLines={1}>
+            {currentAudioUrl}
+          </Text>
+
+          {/* Controls */}
+          <View style={styles.controlsRow}>
             {playbackState === 'PLAYING' ? (
               <TouchableOpacity
-                style={[styles.audioControlButton, styles.pauseButton]}
+                style={[styles.ctrlBtn, { backgroundColor: t.yellow, borderColor: t.yellowBorder }]}
                 onPress={handlePauseAudio}
               >
-                <Text style={styles.audioControlText}>⏸ PAUSE</Text>
+                <Text style={[styles.ctrlText, { color: t.text }]}>⏸</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity
-                style={[styles.audioControlButton, styles.playButton]}
+                style={[styles.ctrlBtn, { backgroundColor: t.accentGlassBg, borderColor: t.accentGlassBorder }]}
                 onPress={handlePlayAudio}
               >
-                <Text style={styles.audioControlText}>▶ PLAY</Text>
+                <Text style={[styles.ctrlText, { color: t.text }]}>▶</Text>
               </TouchableOpacity>
             )}
 
             <TouchableOpacity
-              style={[styles.audioControlButton, styles.stopAudioButton]}
+              style={[styles.ctrlBtn, { backgroundColor: t.dangerGlass, borderColor: t.dangerBorder }]}
               onPress={handleStopAudio}
             >
-              <Text style={styles.audioControlText}>⏹ STOP</Text>
+              <Text style={[styles.ctrlText, { color: t.text }]}>⏹</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.audioControlButton, styles.replayButton]}
+              style={[styles.ctrlBtn, { backgroundColor: t.glass, borderColor: t.glassBorder }]}
               onPress={handlePlayAudio}
             >
-              <Text style={styles.audioControlText}>🔄 REPLAY</Text>
+              <Text style={[styles.ctrlText, { color: t.text }]}>↩</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -283,175 +261,65 @@ export default function MonitorScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f172a',
-    padding: 24,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: 32,
   },
-  deviceTitle: {
-    color: '#94a3b8',
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 2,
-    marginBottom: 8,
+  roleLabel: {
+    position: 'absolute',
+    top: 20,
+    fontSize: 10, fontWeight: '700', letterSpacing: 2,
   },
-  statusBanner: {
-    color: '#cbd5e1',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 28,
-    paddingHorizontal: 16,
+
+  // Listen button
+  listenButton: {
+    width: 160, height: 160, borderRadius: 80,
+    borderWidth: 0.5,
+    alignItems: 'center', justifyContent: 'center',
+    shadowOpacity: 0.25, shadowRadius: 36, elevation: 8,
   },
-  controlButton: {
-    width: 220,
-    height: 220,
-    borderRadius: 110,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 12,
-    marginBottom: 24,
+  buttonGlow: {
+    position: 'absolute',
+    width: 200, height: 200, borderRadius: 100,
   },
-  startButton: {
-    backgroundColor: '#16a34a',
-    shadowColor: '#22c55e',
+  waveWrapper: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 12,
   },
-  stopButton: {
-    backgroundColor: '#dc2626',
-    shadowColor: '#ef4444',
-  },
-  buttonIconRing: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  buttonInnerDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-  },
-  dotIdle: {
-    backgroundColor: '#ffffff',
-  },
-  dotRecording: {
-    backgroundColor: '#fee2e2',
-  },
-  controlButtonText: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 1,
-    textAlign: 'center',
-  },
-  controlButtonSubtext: {
-    color: 'rgba(255, 255, 255, 0.8)',
-    fontSize: 10,
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  statusCard: {
-    backgroundColor: '#1e293b',
-    borderColor: '#334155',
-    borderWidth: 1,
-    padding: 14,
-    borderRadius: 16,
-    width: '100%',
-    alignItems: 'center',
-  },
-  statusCardLabel: {
-    color: '#64748b',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
-  },
+  waveBar: { width: 3.5, borderRadius: 2 },
+  listenLabel: { fontSize: 13, fontWeight: '600', letterSpacing: 0.5 },
+
+  // Status row
   statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 6,
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 28,
   },
-  indicatorDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginRight: 8,
+  statusDot: {
+    width: 7, height: 7, borderRadius: 3.5,
+    shadowOpacity: 0.8, shadowRadius: 6, elevation: 3,
   },
-  dotActive: {
-    backgroundColor: '#ef4444',
-  },
-  dotInactive: {
-    backgroundColor: '#64748b',
-  },
-  statusCardValue: {
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  statusText: { fontSize: 13, letterSpacing: 0.4 },
+
+  // Player card
   playerCard: {
-    marginTop: 16,
-    backgroundColor: '#1e293b',
-    borderColor: '#38bdf8',
-    borderWidth: 1,
-    padding: 16,
-    borderRadius: 16,
-    width: '100%',
-    alignItems: 'center',
+    position: 'absolute',
+    bottom: 20, left: 20, right: 20,
+    borderRadius: 24, borderWidth: 0.5,
+    padding: 18,
+    shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 20, elevation: 10,
   },
-  playerTitle: {
-    color: '#38bdf8',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 1,
+  playerHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6,
   },
-  playerUrl: {
-    color: '#94a3b8',
-    fontSize: 10,
-    marginTop: 4,
-    marginBottom: 8,
+  playerDot: { width: 6, height: 6, borderRadius: 3 },
+  playerTitle: { fontSize: 13, fontWeight: '600', flex: 1 },
+  playerState: { fontSize: 11, fontWeight: '600', letterSpacing: 0.8 },
+  playerUrl: { fontSize: 10, marginBottom: 14 },
+
+  // Controls
+  controlsRow: { flexDirection: 'row', gap: 10 },
+  ctrlBtn: {
+    paddingVertical: 10, paddingHorizontal: 18,
+    borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 0.5,
   },
-  playbackStatusRow: {
-    marginBottom: 12,
-  },
-  playbackStatusText: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  playbackStatusHighlight: {
-    color: '#38bdf8',
-    fontWeight: '800',
-  },
-  playbackControlsGroup: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  audioControlButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  playButton: {
-    backgroundColor: '#16a34a',
-  },
-  pauseButton: {
-    backgroundColor: '#eab308',
-  },
-  stopAudioButton: {
-    backgroundColor: '#dc2626',
-  },
-  replayButton: {
-    backgroundColor: '#0284c7',
-  },
-  audioControlText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '800',
-  },
+  ctrlText: { fontSize: 15 },
 });

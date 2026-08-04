@@ -11,308 +11,272 @@ import {
 import { AudioModule, useAudioRecorder, RecordingPreset } from 'expo-audio';
 import { useKeepAwake } from 'expo-keep-awake';
 import { supabase } from './supabase';
+import { useTheme } from './ThemeContext';
 
 export default function CameraScreen() {
-  // Prevent screen from sleeping while in Transmitter Mode
   useKeepAwake();
 
+  const { theme: t } = useTheme();
+
   const [isMonitorEnabled, setIsMonitorEnabled] = useState(false);
-  const [hasPermission, setHasPermission] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('Transmitter Node is OFF');
+  const [statusMessage, setStatusMessage] = useState('Node offline');
   const [lastUploadedUrl, setLastUploadedUrl] = useState(null);
 
-  // Ref to track recording state synchronously across async closures
   const isRecordingRef = useRef(false);
 
-  // Initialize expo-audio recorder safely
-  const recordingOptions = RecordingPreset && RecordingPreset.HIGH_QUALITY 
-    ? RecordingPreset.HIGH_QUALITY 
-    : { extension: '.m4a', sampleRate: 44100, numberOfChannels: 2, bitRate: 128000 };
-    
-  const audioRecorder = useAudioRecorder(recordingOptions);
-  
-  // Animation for pulse indicator during active recording
-  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const recordingOptions =
+    RecordingPreset?.HIGH_QUALITY ?? {
+      extension: '.m4a',
+      sampleRate: 44100,
+      numberOfChannels: 2,
+      bitRate: 128000,
+    };
 
-  // Start continuous pulse animation when recording is active
+  const audioRecorder = useAudioRecorder(recordingOptions);
+
+  // ── Pulse animation ──────────────────────────────────────────
+  const pulseScale   = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(0.6)).current;
+
   useEffect(() => {
-    let animation;
+    let anim;
     if (isRecording) {
-      animation = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1.2,
-            duration: 600,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 1.0,
-            duration: 600,
-            useNativeDriver: true,
-          }),
+      anim = Animated.loop(
+        Animated.parallel([
+          Animated.sequence([
+            Animated.timing(pulseScale,   { toValue: 1.38, duration: 850, useNativeDriver: true }),
+            Animated.timing(pulseScale,   { toValue: 1.0,  duration: 850, useNativeDriver: true }),
+          ]),
+          Animated.sequence([
+            Animated.timing(pulseOpacity, { toValue: 0,   duration: 850, useNativeDriver: true }),
+            Animated.timing(pulseOpacity, { toValue: 0.6, duration: 850, useNativeDriver: true }),
+          ]),
         ])
       );
-      animation.start();
+      anim.start();
     } else {
-      pulseAnim.setValue(1);
+      pulseScale.setValue(1);
+      pulseOpacity.setValue(0.6);
     }
-    return () => animation && animation.stop();
+    return () => anim?.stop();
   }, [isRecording]);
 
-  // Set audio mode for background execution on initial render
+  // ── Background audio mode on mount ───────────────────────────
   useEffect(() => {
-    if (AudioModule && AudioModule.setAudioModeAsync) {
-      AudioModule.setAudioModeAsync({
+    AudioModule?.setAudioModeAsync?.({
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: true,
+      shouldDuckAndroid: false,
+    }).catch((e) => console.log('Audio mode:', e));
+  }, []);
+
+  // ── Enable transmitter ───────────────────────────────────────
+  const handleEnableMonitorMode = async () => {
+    try {
+      setStatusMessage('Requesting permissions…');
+
+      await AudioModule?.setAudioModeAsync?.({
         playsInSilentModeIOS: true,
         staysActiveInBackground: true,
         shouldDuckAndroid: false,
-      }).catch((err) => console.log('AudioModule mode init error:', err));
-    }
-  }, []);
-
-  // Request explicit microphone permissions and enable monitor mode
-  const handleEnableMonitorMode = async () => {
-    try {
-      setStatusMessage('Requesting Microphone Permissions...');
-      
-      // Configure audio session for background recording & playback
-      if (AudioModule.setAudioModeAsync) {
-        await AudioModule.setAudioModeAsync({
-          playsInSilentModeIOS: true,
-          staysActiveInBackground: true,
-          shouldDuckAndroid: false,
-        });
-      }
+      });
 
       const response = await AudioModule.requestRecordingPermissionsAsync();
-      
       if (!response.granted) {
-        Alert.alert(
-          'Permission Denied',
-          'Microphone permission is required to capture and stream audio in Transmitter Mode.'
-        );
-        setStatusMessage('Permission Denied');
-        setHasPermission(false);
+        Alert.alert('Permission Denied', 'Microphone access is required for Transmitter Node.');
+        setStatusMessage('Permission denied');
         return;
       }
 
-      setHasPermission(true);
       setIsMonitorEnabled(true);
-      setStatusMessage('Transmitter Node Active - Waiting for Remote Trigger...');
+      setStatusMessage('Awaiting remote trigger…');
 
-      // Fetch initial database state
       const { data } = await supabase
         .from('remote_controls')
         .select('is_recording')
         .eq('id', 1)
         .maybeSingle();
 
-      if (data && data.is_recording) {
-        await startRecordingProcess();
-      }
+      if (data?.is_recording) await startRecordingProcess();
     } catch (error) {
-      console.error('Error enabling monitor mode:', error);
       Alert.alert('Initialization Error', error.message);
-      setStatusMessage('Error starting Transmitter Node');
+      setStatusMessage('Initialization failed');
     }
   };
 
-  // Realtime Supabase Subscription setup
+  // ── Realtime subscription ────────────────────────────────────
   useEffect(() => {
     if (!isMonitorEnabled) return;
 
-    console.log('Subscribing to remote_controls Realtime channel on Transmitter Node...');
     const channel = supabase
       .channel('camera_device_channel')
       .on(
         'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'remote_controls',
-          filter: 'id=eq.1',
-        },
+        { event: 'UPDATE', schema: 'public', table: 'remote_controls', filter: 'id=eq.1' },
         async (payload) => {
-          console.log('Realtime database payload received on Transmitter:', payload);
-          const shouldRecord = payload.new.is_recording;
-
-          if (shouldRecord) {
-            await startRecordingProcess();
-          } else {
-            await stopAndUploadRecordingProcess();
-          }
+          if (payload.new.is_recording) await startRecordingProcess();
+          else await stopAndUploadRecordingProcess();
         }
       )
       .subscribe((status) => {
-        console.log('Realtime subscription status:', status);
-        if (status === 'SUBSCRIBED') {
-          setStatusMessage('Connected to Supabase Realtime Stream');
-        }
+        if (status === 'SUBSCRIBED') setStatusMessage('Connected · Awaiting trigger');
       });
 
-    return () => {
-      console.log('Unsubscribing from camera_device_channel');
-      supabase.removeChannel(channel);
-    };
+    return () => supabase.removeChannel(channel);
   }, [isMonitorEnabled]);
 
-  // Start Audio Recording
+  // ── Recording helpers ────────────────────────────────────────
   const startRecordingProcess = async () => {
     try {
       if (isRecordingRef.current) return;
-      console.log('Starting audio recording...');
-      setStatusMessage('Recording active...');
+      setStatusMessage('Recording…');
       setIsRecording(true);
       isRecordingRef.current = true;
-
       await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
     } catch (err) {
-      console.error('Failed to start recording:', err);
       setIsRecording(false);
       isRecordingRef.current = false;
       setStatusMessage('Failed to start recording');
     }
   };
 
-  // Stop Recording, Upload to Supabase Storage using React Native FormData, and update DB row with URL
   const stopAndUploadRecordingProcess = async () => {
     try {
-      console.log('Checking recording ref state:', isRecordingRef.current);
-      if (!isRecordingRef.current) {
-        console.log('Recorder was not active, skipping stop process.');
-        return;
-      }
-
-      console.log('Stopping audio recording...');
-      setStatusMessage('Stopping recording & uploading to Supabase...');
+      if (!isRecordingRef.current) return;
+      setStatusMessage('Uploading…');
       setIsRecording(false);
       isRecordingRef.current = false;
       setIsUploading(true);
 
       await audioRecorder.stop();
       const localUri = audioRecorder.uri;
-      console.log('Audio file created at local path:', localUri);
-
-      if (!localUri) {
-        throw new Error('No local audio URI generated by recorder.');
-      }
+      if (!localUri) throw new Error('No audio URI generated.');
 
       const fileName = `audio_${Date.now()}.m4a`;
       const filePath = `recordings/${fileName}`;
-
-      // Construct React Native native FormData object to prevent fetch(file://) network request failure
       const formData = new FormData();
-      formData.append('file', {
-        uri: localUri,
-        name: fileName,
-        type: 'audio/m4a',
-      });
+      formData.append('file', { uri: localUri, name: fileName, type: 'audio/m4a' });
 
-      console.log('Uploading audio FormData to Supabase Storage (audio_records bucket)...');
-      const { data: uploadData, error: uploadError } = await supabase.storage
+      const { error: uploadError } = await supabase.storage
         .from('audio_records')
-        .upload(filePath, formData, {
-          contentType: 'audio/m4a',
-          upsert: true,
-        });
+        .upload(filePath, formData, { contentType: 'audio/m4a', upsert: true });
 
       if (uploadError) {
-        console.error('Supabase Storage Upload Error:', uploadError);
-        Alert.alert(
-          'Supabase Storage Error',
-          `Upload failed: ${uploadError.message}. Make sure the bucket 'audio_records' exists in your Supabase Storage dashboard with Public turned ON.`
-        );
+        Alert.alert('Upload Error', uploadError.message);
         throw uploadError;
       }
 
-      // Retrieve Public URL of uploaded audio file
       const { data: publicUrlData } = supabase.storage
         .from('audio_records')
         .getPublicUrl(filePath);
 
       const publicUrl = publicUrlData.publicUrl;
-      console.log('File uploaded successfully! Public Audio URL:', publicUrl);
       setLastUploadedUrl(publicUrl);
 
-      // Update database row (id = 1) with new audio_url
       const { error: dbError } = await supabase
         .from('remote_controls')
         .update({ audio_url: publicUrl, is_recording: false })
         .eq('id', 1);
 
-      if (dbError) {
-        console.error('Supabase DB Update Error:', dbError);
-        throw dbError;
-      }
-
-      setStatusMessage('Audio uploaded & synchronized! Ready on Command Terminal.');
+      if (dbError) throw dbError;
+      setStatusMessage('Uploaded · Ready on Terminal A');
     } catch (err) {
-      console.error('Stop & Upload Error:', err);
       setStatusMessage(`Upload failed: ${err.message}`);
     } finally {
       setIsUploading(false);
     }
   };
 
+  // ── Render ───────────────────────────────────────────────────
   return (
-    <View style={[styles.container, isRecording && styles.containerRecordingActive]}>
-      {/* Dynamic Header */}
-      <Text style={styles.deviceTitle}>TRANSMITTER NODE (DEVICE B)</Text>
-      <Text style={styles.statusBanner}>{statusMessage}</Text>
+    <View style={[styles.container, { backgroundColor: t.bg }]}>
+      <Text style={[styles.roleLabel, { color: t.textDim }]}>TRANSMITTER NODE B</Text>
 
-      {/* Main Mode Button */}
-      {!isMonitorEnabled ? (
-        <TouchableOpacity
-          style={styles.enableButton}
-          onPress={handleEnableMonitorMode}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.enableButtonText}>INITIALIZE TRANSMITTER NODE</Text>
-          <Text style={styles.enableButtonSubtext}>
-            Tap to authorize mic & await remote trigger commands
-          </Text>
-        </TouchableOpacity>
-      ) : (
-        <View style={styles.monitorActiveCard}>
-          <Text style={styles.activeText}>✓ Transmitter Node Active</Text>
-          <Text style={styles.activeSubtext}>
-            Listening for control signals from Command Terminal...
-          </Text>
-        </View>
-      )}
+      {/* Central action area */}
+      <View style={styles.centerArea}>
+        {!isMonitorEnabled ? (
+          /* ── Initialize button ─────────────────────────── */
+          <TouchableOpacity
+            style={styles.initButton}
+            onPress={handleEnableMonitorMode}
+            activeOpacity={0.8}
+          >
+            <View
+              style={[
+                styles.initGlowRing,
+                { backgroundColor: t.accentGlassBg, borderColor: t.accentGlassBorder },
+              ]}
+            />
+            <View style={styles.micIconWrapper}>
+              {[8, 16, 12, 16, 8].map((h, i) => (
+                <View key={i} style={[styles.micBar, { height: h, backgroundColor: t.accentGlow }]} />
+              ))}
+            </View>
+            <Text style={[styles.initLabel, { color: t.text }]}>Initialize Node</Text>
+            <Text style={[styles.initSub,   { color: t.textDim }]}>Tap to authorize mic</Text>
+          </TouchableOpacity>
+        ) : (
+          /* ── Active node ───────────────────────────────── */
+          <View style={styles.activeNodeCard}>
+            {isRecording && (
+              <Animated.View
+                style={[
+                  styles.pulseRing,
+                  {
+                    borderColor: t.danger,
+                    backgroundColor: t.dangerGlow,
+                    transform: [{ scale: pulseScale }],
+                    opacity: pulseOpacity,
+                  },
+                ]}
+              />
+            )}
 
-      {/* Massive Red Active Recording UI Banner */}
-      {isRecording && (
-        <View style={styles.recordingCardOverlay}>
-          <Animated.View
-            style={[
-              styles.pulseDot,
-              { transform: [{ scale: pulseAnim }] },
-            ]}
-          />
-          <Text style={styles.recordingActiveTitle}>RECORDING ACTIVE</Text>
-          <Text style={styles.recordingActiveSubtext}>
-            Audio stream currently capturing environment audio...
-          </Text>
-        </View>
-      )}
+            <View
+              style={[
+                styles.nodeCircle,
+                {
+                  backgroundColor: isRecording ? t.dangerGlass : t.glass,
+                  borderColor:     isRecording ? t.dangerBorder : t.glassBorder,
+                  shadowColor:     isRecording ? t.danger : t.accent,
+                },
+              ]}
+            >
+              {isUploading ? (
+                <ActivityIndicator size="small" color={t.accentGlow} />
+              ) : (
+                <View style={styles.micIconWrapper}>
+                  {[6, 14, 10, 14, 6].map((h, i) => (
+                    <View
+                      key={i}
+                      style={[
+                        styles.micBar,
+                        { height: h, backgroundColor: isRecording ? '#fff' : t.accentGlow },
+                      ]}
+                    />
+                  ))}
+                </View>
+              )}
+            </View>
 
-      {/* Uploading Indicator */}
-      {isUploading && (
-        <View style={styles.uploadingContainer}>
-          <ActivityIndicator size="large" color="#38bdf8" />
-          <Text style={styles.uploadingText}>Uploading audio to Supabase Storage...</Text>
-        </View>
-      )}
+            <Text style={[styles.nodeStateLabel, { color: isRecording ? t.danger : t.textDim }]}>
+              {isUploading ? 'Uploading' : isRecording ? 'Recording' : 'Standby'}
+            </Text>
+          </View>
+        )}
+      </View>
 
-      {/* Last Upload Info */}
+      {/* Status */}
+      <Text style={[styles.statusLine, { color: t.textDim }]}>{statusMessage}</Text>
+
+      {/* Last upload badge */}
       {lastUploadedUrl && !isRecording && (
-        <View style={styles.lastUploadContainer}>
-          <Text style={styles.lastUploadTitle}>Last Uploaded Record:</Text>
-          <Text style={styles.lastUploadUrl} numberOfLines={1}>
+        <View style={[styles.uploadBadge, { backgroundColor: t.glass, borderColor: t.glassBorder }]}>
+          <View style={[styles.uploadDot, { backgroundColor: t.green }]} />
+          <Text style={[styles.uploadText, { color: t.textDim }]} numberOfLines={1}>
             {lastUploadedUrl}
           </Text>
         </View>
@@ -324,130 +288,67 @@ export default function CameraScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f172a',
-    padding: 24,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: 32,
   },
-  containerRecordingActive: {
-    backgroundColor: '#450a0a',
-  },
-  deviceTitle: {
-    color: '#94a3b8',
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 2,
-    marginBottom: 8,
-  },
-  statusBanner: {
-    color: '#cbd5e1',
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 30,
-    paddingHorizontal: 16,
-  },
-  enableButton: {
-    backgroundColor: '#2563eb',
-    paddingVertical: 20,
-    paddingHorizontal: 28,
-    borderRadius: 16,
-    alignItems: 'center',
-    shadowColor: '#2563eb',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.4,
-    shadowRadius: 15,
-    elevation: 8,
-    width: '100%',
-  },
-  enableButtonText: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-  enableButtonSubtext: {
-    color: '#93c5fd',
-    fontSize: 12,
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  monitorActiveCard: {
-    backgroundColor: '#1e293b',
-    borderColor: '#334155',
-    borderWidth: 1,
-    padding: 20,
-    borderRadius: 16,
-    width: '100%',
-    alignItems: 'center',
-  },
-  activeText: {
-    color: '#4ade80',
-    fontSize: 18,
+  roleLabel: {
+    position: 'absolute',
+    top: 20,
+    fontSize: 10,
     fontWeight: '700',
-  },
-  activeSubtext: {
-    color: '#94a3b8',
-    fontSize: 13,
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  recordingCardOverlay: {
-    backgroundColor: '#dc2626',
-    borderRadius: 24,
-    padding: 32,
-    width: '100%',
-    alignItems: 'center',
-    marginTop: 24,
-    shadowColor: '#ef4444',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.6,
-    shadowRadius: 20,
-    elevation: 12,
-  },
-  pulseDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#ffffff',
-    marginBottom: 16,
-  },
-  recordingActiveTitle: {
-    color: '#ffffff',
-    fontSize: 26,
-    fontWeight: '900',
     letterSpacing: 2,
   },
-  recordingActiveSubtext: {
-    color: '#fca5a5',
-    fontSize: 13,
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  uploadingContainer: {
-    marginTop: 24,
+  centerArea: {
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  uploadingText: {
-    color: '#38bdf8',
-    fontSize: 14,
-    marginTop: 10,
-    fontWeight: '600',
+
+  // Init
+  initButton: { alignItems: 'center', justifyContent: 'center' },
+  initGlowRing: {
+    position: 'absolute',
+    width: 160, height: 160, borderRadius: 80,
+    borderWidth: 0.5,
   },
-  lastUploadContainer: {
-    marginTop: 32,
-    backgroundColor: '#1e293b',
-    padding: 16,
-    borderRadius: 12,
-    width: '100%',
+  initLabel: { fontSize: 18, fontWeight: '600', marginTop: 20, letterSpacing: 0.3 },
+  initSub:   { fontSize: 12, marginTop: 4, letterSpacing: 0.4 },
+
+  // Active
+  activeNodeCard: { alignItems: 'center', justifyContent: 'center' },
+  pulseRing: {
+    position: 'absolute',
+    width: 160, height: 160, borderRadius: 80,
+    borderWidth: 1.5,
   },
-  lastUploadTitle: {
-    color: '#64748b',
-    fontSize: 12,
-    fontWeight: '600',
+  nodeCircle: {
+    width: 110, height: 110, borderRadius: 55,
+    borderWidth: 0.5,
+    alignItems: 'center', justifyContent: 'center',
+    shadowOpacity: 0.2, shadowRadius: 24, elevation: 6,
   },
-  lastUploadUrl: {
-    color: '#38bdf8',
-    fontSize: 12,
-    marginTop: 4,
+  nodeStateLabel: {
+    marginTop: 22,
+    fontSize: 14, fontWeight: '500', letterSpacing: 0.5,
   },
+
+  // Mic glyph
+  micIconWrapper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  micBar: { width: 3.5, borderRadius: 2 },
+
+  // Status
+  statusLine: {
+    marginTop: 40,
+    fontSize: 13, letterSpacing: 0.4, textAlign: 'center',
+  },
+
+  // Upload badge
+  uploadBadge: {
+    flexDirection: 'row', alignItems: 'center',
+    marginTop: 20, borderRadius: 12, borderWidth: 0.5,
+    paddingHorizontal: 14, paddingVertical: 8,
+    maxWidth: '100%', gap: 8,
+  },
+  uploadDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
+  uploadText: { fontSize: 11, flex: 1 },
 });
